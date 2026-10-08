@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<plugin xmlns="http://apache.org/cordova/ns/plugins/1.0"
+        id="cordova-plugin-crypto-pbkdf2" version="1.0.0">
+    <name>PBKDF2</name>
+    <description>Native PBKDF2 operations for Android and iOS.</description>
+    <license>MIT</license>
+    <js-module src="www/PBKDF2.js" name="PBKDF2">
+        <clobbers target="CryptoKit.PBKDF2" />
+    </js-module>
+    <platform name="android">
+        <config-file target="config.xml" parent="/*">
+            <feature name="PBKDF2">
+                <param name="android-package" value="com.transferchain.pbkdf2.PBKDF2" />
+            </feature>
+        </config-file>
+        <source-file src="src/android/PBKDF2.java" target-dir="src/com/transferchain/pbkdf2" />
+    </platform>
+    <platform name="ios">
+        <config-file target="config.xml" parent="/*">
+            <feature name="PBKDF2">
+                <param name="ios-package" value="PBKDF2" />
+            </feature>
+        </config-file>
+        <source-file src="src/ios/PBKDF2.swift" />
+    </platform>
+</plugin>

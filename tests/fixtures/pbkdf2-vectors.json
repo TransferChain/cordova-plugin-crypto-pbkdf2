@@ -1,0 +1,66 @@
+[
+  {
+    "password": "password",
+    "iterations": 1,
+    "keyLength": 32,
+    "hash": "SHA256",
+    "salt": "c2FsdA==",
+    "hex": "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"
+  },
+  {
+    "password": "password",
+    "iterations": 1,
+    "keyLength": 32,
+    "hash": "SHA512",
+    "salt": "c2FsdA==",
+    "hex": "867f70cf1ade02cff3752599a3a53dc4af34c7a669815ae5d513554e1c8cf252"
+  },
+  {
+    "password": "password",
+    "iterations": 4096,
+    "keyLength": 32,
+    "hash": "SHA256",
+    "salt": "c2FsdA==",
+    "hex": "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a"
+  },
+  {
+    "password": "password",
+    "iterations": 4096,
+    "keyLength": 32,
+    "hash": "SHA512",
+    "salt": "c2FsdA==",
+    "hex": "d197b1b33db0143e018b12f3d1d1479e6cdebdcc97c5c0f87f6902e072f457b5"
+  },
+  {
+    "password": "\u015fifre\ud83d\udd11\u0000",
+    "iterations": 17,
+    "keyLength": 48,
+    "hash": "SHA256",
+    "salt": "c2FsdA==",
+    "hex": "2b056c046bf82e3aa8050318f1db8072153672a71919a33fc9eae6f276e88c2f821f10383da81180b4deab4dc7a5cdef"
+  },
+  {
+    "password": "\u015fifre\ud83d\udd11\u0000",
+    "iterations": 17,
+    "keyLength": 48,
+    "hash": "SHA512",
+    "salt": "c2FsdA==",
+    "hex": "4bd2c92e9d43b14c3740ed7f142c0817e62ed983408d5fd53e00a739b13d9e43a003e4f56f89027bc25fdfd80d992306"
+  },
+  {
+    "password": "",
+    "iterations": 2,
+    "keyLength": 1,
+    "hash": "SHA256",
+    "salt": "c2FsdA==",
+    "hex": "62"
+  },
+  {
+    "password": "",
+    "iterations": 2,
+    "keyLength": 1,
+    "hash": "SHA512",
+    "salt": "c2FsdA==",
+    "hex": "cc"
+  }
+]

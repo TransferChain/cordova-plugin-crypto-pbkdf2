@@ -1,17 +1,17 @@
-# TransferChain PBKDF2 — geliştirici kılavuzu
+# TransferChain PBKDF2 — developer guide
 
-**Sürüm:** 1.0.0. Parola ve salt'tan belirlenen uzunlukta anahtar türetir.
-PBKDF2 şifreleme değildir; aynı parola, salt, hash, iteration ve keyLength aynı
-sonucu üretir. [Kurulum ve kullanım](README.md).
+**Version:** 1.0.0. Derives a key of a specified length from a password and
+salt. PBKDF2 is not encryption; the same password, salt, hash, iteration and
+keyLength produce the same result. [Installation and usage](README.md).
 
-## Kaynak haritası
+## Source map
 
-| Dosya                              | Sorumluluk                                      |
-| ---------------------------------- | ----------------------------------------------- |
-| [www/PBKDF2.js](www/PBKDF2.js)     | Password Unicode kontrolü, salt binary taşıması |
-| [Android](src/android/PBKDF2.java) | SecretKeyFactory/PBEKeySpec, çağrıya özel durum |
-| [iOS](src/ios/PBKDF2.swift)        | CommonCrypto, background execution              |
-| [plugin.xml](plugin.xml)           | PBKDF2 service / CryptoKit.PBKDF2 global        |
+| File                               | Responsibility                                 |
+| ---------------------------------- | ---------------------------------------------- |
+| [www/PBKDF2.js](www/PBKDF2.js)     | Password Unicode checks, binary salt transport |
+| [Android](src/android/PBKDF2.java) | BC lightweight, per-call byte buffers          |
+| [iOS](src/ios/PBKDF2.swift)        | CommonCrypto, background execution             |
+| [plugin.xml](plugin.xml)           | PBKDF2 service / CryptoKit.PBKDF2 global       |
 
 ## API
 
@@ -33,75 +33,123 @@ try {
 }
 ```
 
-Örnek deviceready sonrasında çalışır. Girdi ve consumer fonksiyonları çağıran
-tarafından sağlanır; sahip olunan secret bufferlar işlem bitince temizlenir.
-Ayrıntılar: [API](docs/API.md).
+The example runs after deviceready. Inputs and consumer functions are supplied
+by the caller; owned secret buffers are cleared when the operation finishes.
+Details: [API](docs/API.md).
 
-Örnek maliyet parametresi API'yi gösterir; uygulama politikasını hedef cihazda
-ölçerek seçin. Örneği bir performans veya güvenlik önerisi olarak kopyalamayın.
+The example cost parameter demonstrates the API; choose application policy
+through measurement on target devices. Do not copy the example as a performance
+or security recommendation.
 
-| Parametre  | Birim ve kabul edilen değer                    |
-| ---------- | ---------------------------------------------- |
-| password   | Zorunlu string; en fazla 1024 UTF-16 code unit |
-| salt       | Uint8Array/ArrayBuffer; 1–1024 byte            |
-| iterations | Zorunlu integer; 1–2.000.000                   |
-| keyLength  | Zorunlu integer; 1–1024 **byte**               |
-| hash       | SHA256 veya SHA512; verilmezse SHA256          |
-| Sonuç      | Promise<Uint8Array>; keyLength byte            |
+| Parameter  | Unit and accepted value                         |
+| ---------- | ----------------------------------------------- |
+| password   | Required string; at most 1024 UTF-16 code units |
+| salt       | Uint8Array/ArrayBuffer; 0–1024 bytes            |
+| iterations | Required integer; 1–2,000,000                   |
+| keyLength  | Required integer; 1–1024 **bytes**              |
+| hash       | SHA256 or SHA512; SHA256 if omitted             |
+| Result     | Promise<Uint8Array>; keyLength bytes            |
 
-Boş parola test/protokol uyumluluğu için desteklenir; bu uygulamanın boş
-parolaya izin vermesi gerektiği anlamına gelmez. Salt alt sınırı da parola
-politikasının yerine geçmez. Yeni kayıt için rastgele salt üretin; salt, hash,
-iterations ve keyLength'i şifreli verinin formatıyla birlikte saklayın.
+Empty passwords are supported for test/protocol compatibility; this does not
+mean the application should allow them. The salt lower bound does not replace
+password policy either. Generate random salts for new records; persist salt,
+hash, iterations and keyLength with the encrypted data format.
 
-## Native akış ve metin eşitliği
+## Native flow and text equality
 
-Cordova action derive, service PBKDF2'dir. Args[0] password, iterations,
-keyLength ve hash metadata nesnesi; args[1] salt ArrayBuffer'dır. Kendi Base64
-katmanımız yoktur.
+Cordova action derive, service PBKDF2. Args[0] is the password, iterations,
+keyLength and hash metadata object; args[1] is the salt ArrayBuffer. There is no
+custom Base64 layer.
 
-Android doğrudan SDK SecretKeyFactory ve PBEKeySpec kullanır. PBEKeySpec bit
-beklediği için yalnızca native sınırda keyLength × 8 yapılır. JS API'sindeki
-keyLength birimi değiştirilmez. iOS CommonCrypto byte uzunluğu kullanır.
+Android uses the pinned BC1.87 lightweight API; it does not globally register a
+JCA provider. keyLength × 8 exists only at the native BC boundary. iOS
+CommonCrypto uses byte lengths. Empty passwords are supported. derive requires a
+salt of at least one byte; only deriveBytes accepts an empty salt.
 
-Parola normalize edilmez, trim edilmez. Unicode scalar kontrolü tek başına
-surrogate karakterleri reddeder. iOS UTF-8 ve Android provider davranışı
-Unicode/NUL/boş parola vektörleriyle karşılaştırılır. Yeni normalizasyon eklemek
-saklanmış verinin farklı anahtarla türetilmesine neden olur.
+Passwords are neither normalized nor trimmed. Unicode scalar checks reject lone
+surrogates. iOS UTF-8 and Android provider behavior are compared using
+Unicode/NUL/empty-password vectors. Adding normalization derives a different key
+for stored data.
 
-Android SHA256/SHA512 provider desteği API seviyesine bağlıdır. Bu uygulamada
-istenen algoritma bulunamazsa UNSUPPORTED_ALGORITHM döner; SHA1'e veya başka
-algoritmaya fallback yapılmaz.
+Android SHA256/SHA512 uses the pinned BC lightweight implementation. There is no
+API-level-dependent JCA selection or fallback to another hash algorithm.
 
-## Eşzamanlılık ve bellek
+## Concurrency and memory
 
-Android Cordova thread pool, iOS Cordova run(inBackground:) üzerinden GCD
-kullanır. Global BUSY guard ve algoritmaya özel JS Mutex yoktur. Her çağrı kendi
-key spec, context ve buffer'larını kullanır. Bağımsız çağrılar paraleldir.
+Android uses the Cordova thread pool; iOS uses GCD through Cordova
+run(inBackground:). Native admission allows at most max(1, processorCount - 1)
+concurrent jobs; additional jobs reject with BUSY. Each call uses its own
+context and buffers. Reset/destroy suppresses old results with CANCELLED;
+buffers are not wiped before the running provider finishes.
 
-Çağıran eşzamanlı türetme sayısını ve kaynak bütçesini sınırlar. Plugin
-transaction veya JS iş kuyruğu sunmaz. Başlamış türetme iptal edilemez.
+The caller limits concurrent derivations and the resource budget. The plugin
+does not provide transactions or a JS work queue. Started derivations cannot be
+cancelled.
 
-PBEKeySpec.clearPassword, mutable char/byte temizliği ve Swift geçici veri
-temizliği korunur. JS/Java immutable string'i güvenilir biçimde sıfırlama
-garantisi verilmez. Parola ve türetilen key loglanmaz.
+Preserve mutable byte cleanup and Swift temporary-data cleanup. Reliable wiping
+of immutable JS/Java strings is not guaranteed. Do not log passwords or derived
+keys.
 
-## Hatalar ve geliştirme
+## Errors and development
 
-INVALID_ARGUMENT: parametre türü/aralığı veya Unicode hatası. RESOURCE_LIMIT:
-bellek yetersizliği. UNSUPPORTED_ALGORITHM: Android provider yok.
-OPERATION_FAILED: diğer native hata.
+INVALID_ARGUMENT: parameter type/range or Unicode error. RESOURCE_LIMIT:
+insufficient memory. BUSY: native capacity full. CANCELLED: lifecycle ended.
+OPERATION_FAILED: other native error.
 
-Hatalar code ve message alanlarıyla Promise rejection olarak iletilir. Başarılı
-sonuç Uint8Array olarak döner.
+Errors are Promise rejections with code and message fields. Successful results
+are Uint8Array.
 
-Yeni hash desteğinde JS kabul listesi, iki native algoritma eşlemesi, hata
-sözleşmesi ve native vektörler birlikte güncellenir. Parametreyi sessizce
-alt/üst sınıra kırpmayın; kabul edilmeyen değeri reddedin.
+When adding hash support, update the JS allowlist, both native algorithm
+mappings, error contract and native vectors together. Do not silently clamp
+parameters to lower/upper bounds; reject unsupported values.
 
-[Bridge testleri](tests/js/bridge.test.js),
-[Java testleri](tests/native/PBKDF2Tests.java) ve
-[fixture](tests/fixtures/pbkdf2-vectors.json) plugin içinde bulunur. Sınır,
-Unicode/NUL, SHA256/SHA512 bilinen sonuç, paralel çağrı ve hata sonrası tekrar
-çalışabilme senaryolarını koruyun. Platform kurulumu:
-[TESTING](docs/TESTING.md).
+[Bridge tests](tests/js/bridge.test.js),
+[Java tests](tests/native/PBKDF2Tests.java) and
+[fixtures](tests/fixtures/pbkdf2-vectors.json) are included in the plugin.
+Preserve boundary, Unicode/NUL, SHA256/SHA512 known-answer, concurrent-call and
+recovery-after-error scenarios. Platform setup: [TESTING](docs/TESTING.md).
+
+## Binary input extension
+
+deriveBytes({password, salt, iterations, keyLength, hash}) accepts arbitrary
+password bytes (0..4096), including invalid UTF-8, through Uint8Array or
+ArrayBuffer. Salt is 1..1024 bytes in derive and 0..1024 bytes in deriveBytes; use
+an empty salt only for an existing format that has none. derive retains its
+Unicode string semantics. deriveBytes transports metadata, salt and password as
+separate arguments. Owned snapshots are wiped after native settlement; caller
+buffers are preserved. Wrong-length binary results are wiped before rejection.
+CommonCrypto receives a nonnull pointer for empty passwords.
+
+Android dependency: org.bouncycastle:bcprov-jdk18on:1.87, MIT license in
+vendor/LICENSE.bc.html. The host runner pins the jar SHA256. Output profiles are
+not silently changed; SHA256/SHA512 and existing Unicode/NUL vectors remain
+required. Admission/reset tests live in the shared native crypto suite.
+
+For the host suites, the user may acquire the pinned JAR from Maven Central in
+the application root. The versioned filename keeps the baseline cache intact:
+
+```sh
+jar=bcprov-jdk18on-1.87.jar
+mkdir -p .build-cache/crypto
+curl -fL "https://repo.maven.apache.org/maven2/org/bouncycastle/bcprov-jdk18on/1.87/$jar" -o ".build-cache/crypto/$jar"
+printf '%s  %s\n' 12d2d3dd82a9ec15e92ec7c7943ee64f6097c6dc12c07e984f1693b77565b9aa ".build-cache/crypto/$jar" | sha256sum -c -
+```
+
+The application host's `pnpm test:plugins:native` runs the JVM integration
+suite. It and the iOS XCTest read the same [frozen OpenSSL reference
+fixture](tests/fixtures/pbkdf2-aes.json): SHA256 with Unicode/NUL, SHA512 with
+raw non-UTF-8 bytes and empty salt, a fixed GCM nonce/AAD/tag, and a stored V1
+CTR/HMAC message. Decrypt the fixture itself, not a fresh round trip. The JVM
+also checks new V1 ciphertext and MAC using its emitted IV, without changing
+the public API. The same fixture must pass with both providers; a host pass
+does not establish device or iOS acceptance.
+
+The Android install/prepare hook adds only bcprov-jdk18on to the Jetifier
+ignorelist field in gradle.properties and preserves existing values. BC does not
+use Android support-library APIs; multi-release Java25 classes do not pass
+through the Jetifier parser. The jar is unchanged and Jetifier is not disabled
+globally. Verify the Android build with this configuration.
+
+The Gradle reference excludes only the duplicate OSGi metadata path
+META-INF/versions/9/OSGI-INF/MANIFEST.MF from Android packaging. This addresses
+the BC/jspecify collision; executable classes and license resources remain.

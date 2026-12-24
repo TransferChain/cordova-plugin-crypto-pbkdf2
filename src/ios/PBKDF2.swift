@@ -7,39 +7,72 @@ import Cordova
 
 @objc(PBKDF2)
 final class PBKDF2: CDVPlugin {
+    private static let admission = NSLock()
+    private static var active = 0
+    private static let capacity = max(1, ProcessInfo.processInfo.activeProcessorCount - 1)
+    private let lifecycle = NSLock()
+    private var generation = 0
+    private var destroyed = false
+
+    override func onReset() {
+        lifecycle.lock(); generation += 1; lifecycle.unlock()
+    }
+    override func dispose() {
+        lifecycle.lock(); destroyed = true; generation += 1; lifecycle.unlock()
+        super.dispose()
+    }
+
     @objc(derive:)
     func derive(_ command: CDVInvokedUrlCommand) {
         run("derive", command)
     }
 
+    @objc(deriveBytes:)
+    func deriveBytes(_ command: CDVInvokedUrlCommand) {
+        run("deriveBytes", command)
+    }
+
     // Cordova dispatches this closure to a GCD background queue. There is no
     // shared busy flag; independent calls can run with their own buffers.
     private func run(_ action: String, _ command: CDVInvokedUrlCommand) {
-        // EXECUTION AND CALLBACK LIFETIME
-        // The Cordova entry point only schedules work; this closure performs validation
-        // and derivation. A successful calculation produces one binary result, while a
-        // validation/provider failure produces one structured error. Do not send success
-        // from a finally/defer block, because that block also runs after failure.
-        //
-        // All derivation state is local to this request. Independent requests may run
-        // concurrently, but the application's shared worker decides how many to submit.
-        // Dropping a JS Promise does not cancel a native derivation already in progress;
-        // cleanup must complete on the native side before its buffers can be released.
+        lifecycle.lock()
+        let epoch = generation, closed = destroyed
+        lifecycle.unlock()
+        if closed { fail(command, "CANCELLED", "PBKDF2 request cancelled."); return }
+        Self.admission.lock()
+        let allowed = Self.active < Self.capacity
+        if allowed { Self.active += 1 }
+        Self.admission.unlock()
+        if !allowed { fail(command, "BUSY", "PBKDF2 capacity exceeded."); return }
         commandDelegate.run(inBackground: {
+            var released = false
+            let release = {
+                if !released {
+                    Self.admission.lock(); Self.active -= 1; Self.admission.unlock()
+                    released = true
+                }
+            }
+            defer { release() }
             do {
-                guard command.arguments.count == 2,
+                guard command.arguments.count == (action == "deriveBytes" ? 3 : 2),
                       let options = command.arguments[0] as? [String: Any] else {
                     throw Self.invalid("Expected one options object.")
                 }
-
+                self.lifecycle.lock()
+                let cancelled = self.destroyed || self.generation != epoch
+                self.lifecycle.unlock()
+                if cancelled { release(); self.fail(command, "CANCELLED", "PBKDF2 request cancelled."); return }
                 let result = try Self.perform(action, options, command.arguments)
-
-                self.commandDelegate.send(result, callbackId: command.callbackId)
-            } catch let error as Failure {
-                self.fail(command, error.code, error.message)
-            } catch {
-                self.fail(command, "OPERATION_FAILED", "Native PBKDF2 operation failed.")
-            }
+                self.lifecycle.lock()
+                defer { self.lifecycle.unlock() }
+                if self.destroyed || self.generation != epoch {
+                    release(); self.fail(command, "CANCELLED", "PBKDF2 request cancelled.")
+                } else {
+                    release()
+                    self.commandDelegate.send(result, callbackId: command.callbackId)
+                }
+            } catch let error as Failure { release(); self.fail(command, error.code, error.message)
+            } catch { release(); self.fail(command, "OPERATION_FAILED", "Native PBKDF2 operation failed.") }
         })
     }
 
@@ -64,11 +97,13 @@ final class PBKDF2: CDVPlugin {
         // is not a promise to erase every bridge/provider copy. withUnsafeBytes pointers
         // are valid only inside their synchronous closures. Do not capture those pointers
         // in asynchronous tasks or return them as handles.
-        var password = try Self.password(options)
+        var password = try action == "deriveBytes"
+            ? bytes(args, 2, "password", 0, 4096) : Self.password(options)
 
         defer { password.resetBytes(in: 0..<password.count) }
 
-        var salt = try bytes(args, 1, "salt", 1, 1024)
+        // Only the raw byte contract has callers that derive without a salt.
+        var salt = try bytes(args, 1, "salt", action == "deriveBytes" ? 0 : 1, 1024)
 
         defer { salt.resetBytes(in: 0..<salt.count) }
 
@@ -80,6 +115,8 @@ final class PBKDF2: CDVPlugin {
         // valid only inside their closures and must never be retained by async work.
         let passwordLength = password.count
         let saltLength = salt.count
+        // Keep a nonnull password pointer even for a zero-length password.
+        if password.isEmpty { password.append(0) }
 
         // BORROWED POINTERS AND LENGTH UNITS
         // These nested closures keep password, salt and output storage valid throughout

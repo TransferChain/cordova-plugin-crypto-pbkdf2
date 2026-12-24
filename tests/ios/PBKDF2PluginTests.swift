@@ -70,6 +70,8 @@ final class PBKDF2PluginTests: XCTestCase {
             var options: [String: Any] = ["password": "password", "iterations": 1, "keyLength": 32, "hash": hash]
             let derived = try binary(ok(PBKDF2(), "derive", [options, Data("salt".utf8)]).message)
             XCTAssertEqual(hex(derived), expected)
+            try rejects(PBKDF2(), "derive", [options, Data()], "INVALID_ARGUMENT")
+            _ = try ok(PBKDF2(), "deriveBytes", [options, Data(), Data("password".utf8)])
             options["iterations"] = 0
             try rejects(PBKDF2(), "derive", [options, Data("salt".utf8)], "INVALID_ARGUMENT")
         }

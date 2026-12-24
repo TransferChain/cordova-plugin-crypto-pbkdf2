@@ -1,0 +1,9 @@
+// Multi-release OSGi metadata is not used by Android; BC and jspecify both
+// publish this path. Retain license resources and all executable classes.
+android {
+    packagingOptions {
+        resources {
+            excludes += 'META-INF/versions/9/OSGI-INF/MANIFEST.MF'
+        }
+    }
+}

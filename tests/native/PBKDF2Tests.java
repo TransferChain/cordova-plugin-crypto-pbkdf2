@@ -70,7 +70,12 @@ public final class PBKDF2Tests {
             options.put("iterations", invalid);
             rejected(new PBKDF2(), "derive", new JSONArray().put(options).put("c2FsdA=="), "INVALID_ARGUMENT");
         }
-        options.put("iterations", 1).put("keyLength", 0);
+        options.put("iterations", 1);
+        rejected(new PBKDF2(), "derive", new JSONArray().put(options).put(""), "INVALID_ARGUMENT");
+        byte[] unsalted = (byte[]) success(new PBKDF2(), "deriveBytes", new JSONArray().put(options).put("")
+                .put(binary("password".getBytes(StandardCharsets.UTF_8))));
+        equal(hex(unsalted), "c1232f10f62715fda06ae7c0a2037ca19b33cf103b727ba56d870c11f290a2ab");
+        options.put("keyLength", 0);
         rejected(new PBKDF2(), "derive", new JSONArray().put(options).put("c2FsdA=="), "INVALID_ARGUMENT");
     }
 

@@ -3,9 +3,12 @@ package com.transferchain.pbkdf2;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import javax.crypto.SecretKeyFactory;
-import java.security.NoSuchAlgorithmException;
-import javax.crypto.spec.PBEKeySpec;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.nio.charset.StandardCharsets;
+import org.bouncycastle.crypto.digests.SHA256Digest;
+import org.bouncycastle.crypto.digests.SHA512Digest;
+import org.bouncycastle.crypto.generators.PKCS5S2ParametersGenerator;
+import org.bouncycastle.crypto.params.KeyParameter;
 import org.apache.cordova.CallbackContext;
 import org.apache.cordova.CordovaArgs;
 import org.apache.cordova.PluginResult;
@@ -15,63 +18,63 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * Uses the Android SDK PBKDF2 provider to derive keys.
+ * Uses the pinned Bouncy Castle lightweight PBKDF2 provider to derive keys.
  * Update the JS allowlist and iOS mapping together when adding a hash.
  */
 public final class PBKDF2 extends CordovaPlugin {
-    // Action names must match the www bridge. Native calculation runs on the
-    // Cordova thread pool; each call owns its context and temporary buffers.
-    @Override
-    // DISPATCH AND CALLBACK PROTOCOL
-    // true means the action was recognized, not that calculation succeeded. The
-    // outer try/catch handles scheduling failure; the worker's try/catch handles
-    // validation and provider failure after dispatch. One accepted request must
-    // complete its callback once, with either binary output or a structured error.
-    //
-    // Cordova's thread pool schedules work; it does not validate input, impose a
-    // memory budget, or wipe resources. Call-local ownership avoids shared mutable
-    // KDF state. Dropping the JS Promise does not stop an already running native call.
-    // UI work requires an explicit activity-thread handoff, never an assumption
-    // that a pool thread has UI affinity.
-    public boolean execute(String action, JSONArray args, CallbackContext callback) {
-        if (!(action.equals("derive"))) return false;
-
+    private static final AtomicInteger ACTIVE = new AtomicInteger();
+    // Match the application worker and patched Device processor-count API.
+    private static final int CAPACITY = Math.max(1, Runtime.getRuntime().availableProcessors() - 1);
+    private final Object lifecycle = new Object();
+    private long generation;
+    private boolean destroyed;
+    @Override public void onReset() { synchronized (lifecycle) { generation++; } }
+    @Override public void onDestroy() {
+        synchronized (lifecycle) { destroyed = true; generation++; }
+    }
+    private static PluginResult error(String code) {
+        JSONObject value = new JSONObject();
         try {
-            // EXECUTION AND CALLBACK LIFETIME
-            // The Cordova entry point only schedules work; this closure performs validation
-            // and derivation. A successful calculation produces one binary result, while a
-            // validation/provider failure produces one structured error. Do not send success
-            // from a finally/defer block, because that block also runs after failure.
-            //
-            // All derivation state is local to this request. Independent requests may run
-            // concurrently, but the application's shared worker decides how many to submit.
-            // Dropping a JS Promise does not cancel a native derivation already in progress;
-            // cleanup must complete on the native side before its buffers can be released.
+            value.put("name", code.equals("INVALID_ARGUMENT") ? "ArgumentError" : "OperationError");
+            value.put("code", code); value.put("message", "Native PBKDF2 operation rejected.");
+        } catch (JSONException impossible) { throw new IllegalStateException(); }
+        return new PluginResult(PluginResult.Status.ERROR, value);
+    }
+    @Override public boolean execute(String action, JSONArray args, CallbackContext callback) {
+        if (!action.equals("derive") && !action.equals("deriveBytes")) return false;
+        final long epoch;
+        synchronized (lifecycle) {
+            if (destroyed) { callback.sendPluginResult(error("CANCELLED")); return true; }
+            epoch = generation;
+        }
+        if (ACTIVE.incrementAndGet() > CAPACITY) {
+            ACTIVE.decrementAndGet(); callback.sendPluginResult(error("BUSY")); return true;
+        }
+        try {
             cordova.getThreadPool().execute(() -> {
                 PluginResult result;
-
                 try {
-                    if (args.length() != 2 || !(args.opt(0) instanceof JSONObject)) {
-                        throw invalid("Expected one options object.");
+                    if (args.length() != (action.equals("deriveBytes") ? 3 : 2) || !(args.opt(0) instanceof JSONObject)) throw new IllegalArgumentException();
+                    synchronized (lifecycle) {
+                        if (destroyed || generation != epoch) throw new IllegalStateException();
                     }
-
                     result = perform(action, new CordovaArgs(args));
-                } catch (CryptoFailure error) {
-                    result = failure(error.code, error.getMessage());
-                } catch (NoSuchAlgorithmException error) {
-                    result = failure("UNSUPPORTED_ALGORITHM", "PBKDF2 SHA256/SHA512 requires Android API 26 or later.");
-                } catch (OutOfMemoryError error) {
-                    result = failure("RESOURCE_LIMIT", "Insufficient memory for the crypto operation.");
-                } catch (Exception error) {
-                    result = failure("OPERATION_FAILED", "Native PBKDF2 operation failed.");
+                } catch (CryptoFailure failure) { result = failure(failure.code, failure.getMessage());
+                } catch (IllegalArgumentException invalid) { result = error("INVALID_ARGUMENT");
+                } catch (SecurityException authentication) { result = error("AUTHENTICATION_FAILED");
+                } catch (OutOfMemoryError memory) { result = error("RESOURCE_LIMIT");
+                } catch (LinkageError provider) { result = error("UNSUPPORTED_ALGORITHM");
+                } catch (Exception failure) { result = error("OPERATION_FAILED");
+                } finally {
+                    ACTIVE.decrementAndGet();
                 }
-
-                callback.sendPluginResult(result);
+                synchronized (lifecycle) {
+                    callback.sendPluginResult(destroyed || generation != epoch ? error("CANCELLED") : result);
+                }
             });
-        } catch (RuntimeException error) {
-            fail(callback, "OPERATION_FAILED", "Unable to schedule the crypto operation.");
+        } catch (RuntimeException failure) {
+            ACTIVE.decrementAndGet(); callback.sendPluginResult(error("OPERATION_FAILED"));
         }
-
         return true;
     }
 
@@ -93,7 +96,7 @@ public final class PBKDF2 extends CordovaPlugin {
         List<byte[]> buffers = new ArrayList<>();
 
         try {
-            String password = password(options);
+
             int iterations = integer(options, "iterations", 1, 2000000);
             int keyLength = integer(options, "keyLength", 1, 1024);
             String hash = options.has("hash") ? string(options, "hash") : "SHA256";
@@ -102,33 +105,23 @@ public final class PBKDF2 extends CordovaPlugin {
                 throw invalid("hash must be SHA256 or SHA512.");
             }
 
-            byte[] salt = bytes(args, 1, "salt", 1, 1024, buffers);
-
-            // PASSWORD REPRESENTATION AND WIPE SCOPE
-            // PBEKeySpec accepts char[], so make a mutable copy of the validated String.
-            // PBEKeySpec then retains its own copy. clearPassword and Arrays.fill clean
-            // these two distinct copies; neither clears the immutable Cordova input String.
-            // The derived byte array is registered separately in the outer cleanup list.
-            // Preserve all ownership paths when changing the provider or adding early returns,
-            // and never log password values while diagnosing a derivation failure.
-            char[] characters = password.toCharArray();
-
-            // The public API measures keyLength in bytes; PBEKeySpec expects bits.
-            // Convert exactly once here, after enforcing the native size limit.
-            PBEKeySpec spec = new PBEKeySpec(characters, salt, iterations, keyLength * 8);
-
-            try {
-                byte[] output = SecretKeyFactory.getInstance("PBKDF2WithHmac" + hash)
-                        .generateSecret(spec).getEncoded();
-
-                buffers.add(output);
-                return new PluginResult(PluginResult.Status.OK, output);
-            } finally {
-                // PBEKeySpec retains its own password copy. Clear that copy and the separate
-                // char array; wiping one does not wipe the other or the original String.
-                spec.clearPassword();
-                Arrays.fill(characters, '\0');
+            // Only the raw byte contract has callers that derive without a salt.
+            boolean binary = action.equals("deriveBytes");
+            byte[] salt = bytes(args, 1, "salt", binary ? 0 : 1, 1024, buffers);
+            byte[] input;
+            if (binary) {
+                input = bytes(args, 2, "password", 0, 4096, buffers);
+            } else {
+                input = password(options).getBytes(StandardCharsets.UTF_8);
+                buffers.add(input);
             }
+            // Request-local lightweight API: no global provider registration.
+            PKCS5S2ParametersGenerator generator = new PKCS5S2ParametersGenerator(
+                    hash.equals("SHA256") ? new SHA256Digest() : new SHA512Digest());
+            generator.init(input, salt, iterations);
+            byte[] output = ((KeyParameter) generator.generateDerivedParameters(keyLength * 8)).getKey();
+            buffers.add(output);
+            return new PluginResult(PluginResult.Status.OK, output);
         } finally {
             for (byte[] buffer : buffers) Arrays.fill(buffer, (byte) 0);
         }

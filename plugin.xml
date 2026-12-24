@@ -1,13 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <plugin xmlns="http://apache.org/cordova/ns/plugins/1.0"
-        id="cordova-plugin-crypto-pbkdf2" version="1.0.0">
+        id="cordova-plugin-crypto-pbkdf2" version="2.0.0">
     <name>PBKDF2</name>
     <description>Native PBKDF2 operations for Android and iOS.</description>
     <license>MIT</license>
     <js-module src="www/PBKDF2.js" name="PBKDF2">
         <clobbers target="CryptoKit.PBKDF2" />
     </js-module>
+    <hook type="after_plugin_install" src="scripts/android-properties.js" />
+    <hook type="after_prepare" src="scripts/android-properties.js" />
     <platform name="android">
+        <framework src="org.bouncycastle:bcprov-jdk18on:1.87" />
+        <framework src="src/android/pbkdf2.gradle" custom="true" type="gradleReference" />
         <config-file target="config.xml" parent="/*">
             <feature name="PBKDF2">
                 <param name="android-package" value="com.transferchain.pbkdf2.PBKDF2" />

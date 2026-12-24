@@ -42,7 +42,12 @@ This namespace is separate from Apple's native CryptoKit framework.
 
 ```text
 derive({ password, salt, iterations, keyLength, hash })
+deriveBytes({ password, salt, iterations, keyLength, hash })
 ```
+
+`derive` takes a string password and needs a salt. `deriveBytes` takes a binary
+password and also accepts an empty salt. The plugin runs a limited number of jobs
+at a time and rejects more with BUSY.
 
 See [the developer guide](DEVELOPMENT.md) for argument details, native
 implementation, lifecycle, failure behavior and platform prerequisites. Binary

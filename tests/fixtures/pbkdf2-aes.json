@@ -1,0 +1,14 @@
+{
+  "password": "şifre🔑\u0000",
+  "salt": "73616c74",
+  "passwordBytes": "ff0080",
+  "iterations": 17,
+  "key": "2b056c046bf82e3aa8050318f1db8072153672a71919a33fc9eae6f276e88c2f",
+  "keyHmac": "53875bc4a8add65a478a749cf0265c13ebc99555e9e615d8d8f8566f580c00f6",
+  "nonce": "000102030405060708090a0b",
+  "aad": "00ff11",
+  "data": "00112233445566778899aabbccddeeff80",
+  "ciphertext": "402db13219ab599714ad1c97c7f4b7b09c",
+  "tag": "845b131e4b50e4868ba48131d526fe6d",
+  "envelope": "01000102030405060708090a0b0c0d0e0f1dbe4c80eed6af6bdd4669d092286bdcecaaf5d8a7ee2300473b88f3ff3754e4cfff589df8ffe34b6687c8ef10a4b09df8d29e0272900878b86c266f3cfdf74feedf2ac228fa808c72b07a62e6cbd7b02c"
+}
